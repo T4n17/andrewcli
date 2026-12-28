@@ -1,0 +1,12 @@
+openai
+PyYAML
+fastapi
+uvicorn[standard]
+pydantic
+PyQt6
+docling==2.124.0
+sentence-transformers==5.4.1
+usearch==2.26.2
+watchdog==6.0.0
+numpy
+torch

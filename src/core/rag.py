@@ -39,6 +39,47 @@ _INDEX_VERSION = "4"
 _TOOL_RESULT_CHARS = 12_000
 
 
+class _SharedModel:
+    """Serializes calls to a model used by several knowledge bases.
+
+    Tokenizers are not safe for concurrent use, and a closed domain's indexing
+    thread may still be running when the next domain starts querying.
+    """
+
+    def __init__(self, model):
+        self._model = model
+        self._lock = threading.Lock()
+
+    def encode(self, *args, **kwargs):
+        with self._lock:
+            return self._model.encode(*args, **kwargs)
+
+    def predict(self, *args, **kwargs):
+        with self._lock:
+            return self._model.predict(*args, **kwargs)
+
+    def convert(self, *args, **kwargs):
+        with self._lock:
+            return self._model.convert(*args, **kwargs)
+
+
+# Models outlive the knowledge bases using them, so switching domains does not
+# reload them. One per kind is kept: a changed model name replaces the old one.
+_shared_models: dict[str, tuple[str, _SharedModel]] = {}
+_shared_models_lock = threading.Lock()
+
+
+def _shared_model(kind: str, name: str, load: Callable[[], object]) -> _SharedModel:
+    """Return the process-wide *kind* model, calling *load* only when needed."""
+    with _shared_models_lock:
+        cached = _shared_models.get(kind)
+        if cached is not None and cached[0] == name:
+            return cached[1]
+        model = _SharedModel(load())
+        _shared_models[kind] = (name, model)
+        return model
+
+
 @dataclass(frozen=True)
 class _Chunk:
     source: str
@@ -412,18 +453,20 @@ class KnowledgeBase:
             self._last_index_metrics.update(metrics)
 
     def _load_reranker(self) -> None:
-        from sentence_transformers import CrossEncoder
+        def load():
+            from sentence_transformers import CrossEncoder
 
-        self._reranker = CrossEncoder(
-            self.reranker_model,
-            device="cpu",
-            max_length=512,
-        )
+            return CrossEncoder(self.reranker_model, device="cpu", max_length=512)
+
+        self._reranker = _shared_model("reranker", self.reranker_model, load)
 
     def _load_embedder(self) -> None:
-        from sentence_transformers import SentenceTransformer
+        def load():
+            from sentence_transformers import SentenceTransformer
 
-        self._embedder = SentenceTransformer(self.embedding_model, device="cpu")
+            return SentenceTransformer(self.embedding_model, device="cpu")
+
+        self._embedder = _shared_model("embedder", self.embedding_model, load)
 
     def _encode_document(self, document: _Document) -> np.ndarray:
         if self._embedder is None:
@@ -712,8 +755,12 @@ class KnowledgeBase:
                     "Remove the incompatible Triton package before using Docling with CPU PyTorch."
                 )
         if self._converter is None:
-            from docling.document_converter import DocumentConverter
-            self._converter = DocumentConverter()
+            def load():
+                from docling.document_converter import DocumentConverter
+
+                return DocumentConverter()
+
+            self._converter = _shared_model("converter", "docling", load)
 
         result = self._converter.convert(path)
         document = result.document

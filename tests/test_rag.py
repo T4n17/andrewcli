@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from src.core.andrew import AndrewCore
 from src.core.llm import LLM
@@ -14,6 +15,7 @@ from src.core.rag import (
     KnowledgeBase,
     _Chunk,
     _Document,
+    _shared_model,
     _table_heading,
     _table_rows,
 )
@@ -426,6 +428,30 @@ class KnowledgeBaseTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("Revenue" in chunk.text for chunk in indexed.chunks))
         self.assertTrue(any("Year 3: 1,250,000" in chunk.text for chunk in indexed.chunks))
 
+
+
+class SharedModelTests(unittest.TestCase):
+    def test_models_are_loaded_once_until_the_name_changes(self):
+        loads = []
+
+        def get(name):
+            return _shared_model("embedder", name, lambda: loads.append(name) or object())
+
+        with patch.dict("src.core.rag._shared_models", clear=True):
+            first = get("model-a")
+            self.assertIs(get("model-a"), first)
+            self.assertIsNot(get("model-b"), first)
+
+        self.assertEqual(loads, ["model-a", "model-b"])
+
+    def test_failed_load_is_retried(self):
+        def fail():
+            raise RuntimeError("offline")
+
+        with patch.dict("src.core.rag._shared_models", clear=True):
+            with self.assertRaises(RuntimeError):
+                _shared_model("embedder", "model-a", fail)
+            self.assertIsNotNone(_shared_model("embedder", "model-a", object))
 
 
 class RAGCommandTests(unittest.TestCase):

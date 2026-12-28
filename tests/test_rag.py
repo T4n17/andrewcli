@@ -15,6 +15,7 @@ from src.core.rag import (
     KnowledgeBase,
     _Chunk,
     _Document,
+    _load_cached_first,
     _shared_model,
     _table_heading,
     _table_rows,
@@ -443,6 +444,22 @@ class SharedModelTests(unittest.TestCase):
             self.assertIsNot(get("model-b"), first)
 
         self.assertEqual(loads, ["model-a", "model-b"])
+
+    def test_hub_is_used_only_when_the_cache_misses(self):
+        with patch("huggingface_hub.snapshot_download", return_value="/cache/model"):
+            self.assertEqual(_load_cached_first("org/model", str), "/cache/model")
+
+        with patch("huggingface_hub.snapshot_download", side_effect=OSError("not cached")):
+            self.assertEqual(_load_cached_first("org/model", str), "org/model")
+
+    def test_incomplete_cache_falls_back_to_the_hub(self):
+        def load(path):
+            if path == "/cache/model":
+                raise OSError("missing weights")
+            return path
+
+        with patch("huggingface_hub.snapshot_download", return_value="/cache/model"):
+            self.assertEqual(_load_cached_first("org/model", load), "org/model")
 
     def test_failed_load_is_retried(self):
         def fail():

@@ -80,6 +80,22 @@ def _shared_model(kind: str, name: str, load: Callable[[], object]) -> _SharedMo
         return model
 
 
+def _load_cached_first(name: str, load: Callable[[str], object]):
+    """Load model *name* from the local Hugging Face cache, or the Hub if that fails.
+
+    Given a model name, Hugging Face contacts the Hub on every load to look
+    for updates, and transformers does so even with ``local_files_only``.
+    Loading from the cached folder's path avoids the network entirely.
+    """
+    from huggingface_hub import snapshot_download
+
+    try:
+        return load(snapshot_download(name, local_files_only=True))
+    except Exception:
+        log.info("knowledgebase: %s not loadable from the local cache; trying the Hub", name)
+        return load(name)
+
+
 @dataclass(frozen=True)
 class _Chunk:
     source: str
@@ -456,7 +472,10 @@ class KnowledgeBase:
         def load():
             from sentence_transformers import CrossEncoder
 
-            return CrossEncoder(self.reranker_model, device="cpu", max_length=512)
+            return _load_cached_first(
+                self.reranker_model,
+                lambda path: CrossEncoder(path, device="cpu", max_length=512),
+            )
 
         self._reranker = _shared_model("reranker", self.reranker_model, load)
 
@@ -464,7 +483,10 @@ class KnowledgeBase:
         def load():
             from sentence_transformers import SentenceTransformer
 
-            return SentenceTransformer(self.embedding_model, device="cpu")
+            return _load_cached_first(
+                self.embedding_model,
+                lambda path: SentenceTransformer(path, device="cpu"),
+            )
 
         self._embedder = _shared_model("embedder", self.embedding_model, load)
 

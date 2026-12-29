@@ -6,12 +6,15 @@ import tty
 
 from src.core.llm import ToolEvent, ToolResultEvent, RouteEvent, format_tool_status
 from src.cli.animations import Spinner
+from src.cli.type_ahead import TypeAhead
 from src.core.think_filter import ThinkFilter
 
 
 class StreamRenderer:
     def __init__(self):
         self.spinner = Spinner()
+        # Messages typed while a response streams; the main loop runs them next.
+        self.type_ahead = TypeAhead()
 
     async def render(self, token_stream):
         self.spinner.status = "Thinking..."
@@ -64,14 +67,14 @@ class StreamRenderer:
 
         def _on_stdin():
             try:
-                ch = os.read(fd, 1)
-                if ch == b'\x1b':
+                if self.type_ahead.feed(os.read(fd, 1024)):
                     stop.set()
                     consume_task.cancel()
             except OSError:
                 pass
 
         loop.add_reader(fd, _on_stdin)
+        self.type_ahead.draw()
 
         try:
             await consume_task
@@ -88,10 +91,10 @@ class StreamRenderer:
                 raise
         finally:
             loop.remove_reader(fd)
+            self.type_ahead.release()
             await token_stream.aclose()
             if self.spinner.is_running:
                 self.spinner.stop()
                 sys.stdout.write("\r\033[K")
                 sys.stdout.flush()
-            termios.tcflush(fd, termios.TCIFLUSH)
             termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)

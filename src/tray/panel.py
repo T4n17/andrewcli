@@ -5,8 +5,8 @@ from PyQt6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout,
     QTextBrowser, QLineEdit, QLabel, QPushButton,
 )
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import Qt, QSize, QTimer, pyqtSignal
+from PyQt6.QtGui import QPainter
 
 from src.shared.config import Config
 from src.shared.paths import DATA_DIR
@@ -15,11 +15,41 @@ _DIR = Path(__file__).parent
 _CONVO_FILE = DATA_DIR / "conversation.md"
 
 
+class _ElidedLabel(QLabel):
+    """One-line label that shortens its text with "..." instead of widening the panel.
+
+    A plain QLabel's minimum width is its full text, so a long tool status
+    would raise the minimum size of the whole panel while it is shown.
+    """
+
+    def __init__(self, text: str = "", parent=None):
+        super().__init__(parent)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:
+        super().setText(" ".join(text.split()))
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, super().minimumSizeHint().height())
+
+    def paintEvent(self, event) -> None:
+        rect = self.contentsRect().adjusted(4, 0, -4, 0)
+        text = self.fontMetrics().elidedText(
+            self.text(), Qt.TextElideMode.ElideRight, rect.width())
+        painter = QPainter(self)
+        self.style().drawItemText(
+            painter, rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            self.palette(), self.isEnabled(), text, self.foregroundRole())
+
+
 class ChatPanel(QWidget):
     submitted = pyqtSignal(str)
     stop_requested = pyqtSignal()
     clear_requested = pyqtSignal()
     domain_switch = pyqtSignal()
+    # The user discarded the messages waiting for their turn.
+    queue_clear_requested = pyqtSignal()
     # Emitted by ``_hide()`` when the panel was constructed with
     # ``embedded=True``. Lets a host widget decide what "hide" means
     # in its layout (collapse a slot, swap pages, ignore, ...) instead
@@ -88,7 +118,7 @@ class ChatPanel(QWidget):
         self._domain_btn.clicked.connect(lambda: self.domain_switch.emit())
         header.addWidget(self._domain_btn)
 
-        self._label = QLabel("Ask Andrew")
+        self._label = _ElidedLabel("Ask Andrew")
         self._label.setObjectName("PanelLabel")
         header.addWidget(self._label)
         header.addStretch()
@@ -147,6 +177,22 @@ class ChatPanel(QWidget):
         self._browser.hide()
         layout.addWidget(self._browser)
 
+        self._queue_count = 0
+        self._queue_row = QWidget()
+        queue_layout = QHBoxLayout(self._queue_row)
+        queue_layout.setContentsMargins(0, 0, 0, 0)
+        self._queue_label = _ElidedLabel()
+        self._queue_label.setObjectName("PanelLabel")
+        queue_layout.addWidget(self._queue_label, stretch=1)
+        self._queue_clear_btn = QPushButton("\u2715")
+        self._queue_clear_btn.setObjectName("CloseBtn")
+        self._queue_clear_btn.setToolTip("Discard waiting messages")
+        self._queue_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._queue_clear_btn.clicked.connect(self.queue_clear_requested)
+        queue_layout.addWidget(self._queue_clear_btn)
+        self._queue_row.hide()
+        layout.addWidget(self._queue_row)
+
         self._entry = QLineEdit()
         self._entry.setObjectName("InputEntry")
         self._entry.setPlaceholderText("Type your message and press Enter...")
@@ -175,6 +221,7 @@ class ChatPanel(QWidget):
     def _set_compact(self):
         self._expanded = False
         self._browser.hide()
+        self._queue_row.hide()
         self._toggle_btn.setText("\u25B3")
         self._toggle_btn.show()
         self._close_btn.show()
@@ -191,6 +238,7 @@ class ChatPanel(QWidget):
     def _set_expanded(self):
         self._expanded = True
         self._browser.show()
+        self._queue_row.setVisible(self._queue_count > 0)
         self._toggle_btn.setText("\u25BD")
         self._toggle_btn.show()
         self._close_btn.show()
@@ -297,8 +345,17 @@ class ChatPanel(QWidget):
         self._history_idx = len(self._history)
         self._history_saved = ""
         self._entry.clear()
-        self.show_user_message(text)
+        # The message is shown by whoever handles it, once its turn starts:
+        # it may have to wait behind the response being streamed.
         self.submitted.emit(text)
+
+    def set_queue(self, messages: list[str]) -> None:
+        """Show the *messages* waiting for their turn above the input."""
+        self._queue_count = len(messages)
+        if messages:
+            self._queue_label.setText(f"{len(messages)} queued \u00b7 next: {messages[0]}")
+            self._queue_label.setToolTip("\n".join(messages))
+        self._queue_row.setVisible(bool(messages) and self._expanded)
 
     def show_user_message(self, text: str):
         """Prepare the panel for a new user message from any source.

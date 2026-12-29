@@ -155,7 +155,7 @@ A **PyQt6 system tray application** that uses the same domain classes and async 
 - **`worker.py`** — `StreamWorker` QThread runs `domain.generate()` on a shared asyncio event loop via `asyncio.run_coroutine_threadsafe`. Emits `token_received`, `tool_status`, `finished`, and `error` signals. Cancellation cancels the asyncio future and sets a flag checked during streaming.
 - **`panel.py`** — `ChatPanel` with a `QLineEdit` input, `QTextBrowser` for streamed markdown output, and header controls. UP/DOWN arrow keys navigate input history. TAB cycles domains. Braille spinner driven by `QTimer` shows tool names during execution and routing. Conversation history is persisted to `$LAUNCH_DIR/.andrewcli/data/conversation.md` and restored on next launch.
 - **Event bridge** — `AndrewCore`'s `EventBus` runs on the shared asyncio loop. A `queue.SimpleQueue` bridges it to the Qt main thread. A `QTimer` polling at 100 ms drains the queue, shows balloon notifications via `QSystemTrayIcon.showMessage`, and routes tokens to the panel — all without blocking the Qt or asyncio loops.
-- Submitting a new message while generating **cancels the previous generation** and waits before starting a new one.
+- **Queue** — the panel shows one turn at a time. Messages submitted while a turn is running (typed, or sent over HTTP) and event responses wait in `TrayController._turns` and run in order. The panel lists waiting messages above the input, with a button to discard them. **Stop** ends only the current generation, **Clear** also empties the queue, and `/stop` and `/clear` take effect immediately instead of queuing.
 
 ---
 

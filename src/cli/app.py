@@ -53,18 +53,18 @@ class AndrewCLI(AndrewCore):
         self.domain_name = next_name
         self._report_automations(*self.set_domain(new_domain))
 
-    async def _read_input(self, prompt):
+    async def _read_input(self, prompt, initial=""):
+        buf = list(initial)
         self._current_prompt = prompt
-        self._current_buf = []
+        self._current_buf = buf[:]
 
         fd = sys.stdin.fileno()
         old_settings = termios.tcgetattr(fd)
         tty.setcbreak(fd)
 
-        sys.stdout.write(prompt)
+        sys.stdout.write(f"{prompt}{initial}")
         sys.stdout.flush()
 
-        buf = []
         history_idx = len(self.history)
         saved_buf = []
 
@@ -183,6 +183,27 @@ class AndrewCLI(AndrewCore):
         for error in errors:
             self._bg_print(f"\033[31mAutomation skipped: {error}\033[0m")
 
+    async def _next_input(self, prompt: str) -> tuple[str | None, str]:
+        """Wait for a typed line or a bridge message; returns ``(sid, text)``."""
+        initial = self.renderer.type_ahead.take_text()
+        stdin_task = asyncio.create_task(self._read_input(prompt, initial))
+        bridge_task = asyncio.create_task(self._await_bridge())
+
+        done, pending = await asyncio.wait(
+            {stdin_task, bridge_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for t in pending:
+            t.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
+        if bridge_task in done:
+            sid, user_input = bridge_task.result()
+            sys.stdout.write(f"\r\033[K\033[36m[server] {user_input}\033[0m\n")
+            sys.stdout.flush()
+            return sid, user_input
+        return None, stdin_task.result()
+
     # ------------------------------------------------------------------
     # Main loop
     # ------------------------------------------------------------------
@@ -194,24 +215,14 @@ class AndrewCLI(AndrewCore):
         asyncio.create_task(self.pump_notices())
         while True:
             prompt_str = f"[{self.domain_name}] Ask: "
-            stdin_task = asyncio.create_task(self._read_input(prompt_str))
-            bridge_task = asyncio.create_task(self._await_bridge())
-
-            done, pending = await asyncio.wait(
-                {stdin_task, bridge_task},
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            for t in pending:
-                t.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-
-            if bridge_task in done:
-                sid, user_input = bridge_task.result()
-                sys.stdout.write(f"\r\033[K\033[36m[server] {user_input}\033[0m\n")
+            sid = None
+            if self.renderer.type_ahead.queue:
+                user_input = self.renderer.type_ahead.queue.popleft()
+                self.history.append(user_input)
+                sys.stdout.write(f"{prompt_str}{user_input}\n")
                 sys.stdout.flush()
             else:
-                sid = None
-                user_input = stdin_task.result()
+                sid, user_input = await self._next_input(prompt_str)
 
             if not user_input.strip():
                 if sid:

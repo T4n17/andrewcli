@@ -125,7 +125,8 @@ Andrew: Current price is $102.4/bbl — above threshold, continuing.
 |-------------|--------|
 | **TAB** | Cycle to the next available domain |
 | **UP / DOWN** | Navigate command history |
-| **ESC** | Stop the current generation immediately (inference cancelled, not just display) |
+| **ESC** | Stop the current generation immediately (inference cancelled, not just display); queued messages still run |
+| **Typing during a response** | Shown on the bottom row; **Enter** queues the message to run next, **Backspace** on an empty line takes the last queued message back |
 | `/help` | Show built-in commands (`/clear`, `/reset`, `/events`, `/workflows`, etc.) |
 | `/events` | List available event types and which are running (with instance IDs) |
 | `/workflows` | List workflows available in the active domain |
@@ -149,8 +150,9 @@ Andrew: Current price is $102.4/bbl — above threshold, continuing.
 | **TAB** | Cycle to the next available domain |
 | **UP / DOWN** | Navigate command history |
 | **Domain button** | Cycle to the next available domain |
-| **Stop button** | Cancel the current generation |
-| **Clear button** | Clear the chat display (text only, memory is kept) |
+| **Enter during a response** | Queue the message; it runs when its turn comes. Waiting messages are listed above the input, with **✕** to discard them |
+| **Stop button** | Cancel the current generation; queued messages still run |
+| **Clear button** | Clear the chat display and the queue (memory is kept) |
 | **ESC** | Hide the panel window |
 | **▽ / △ button** | Toggle compact / expanded view |
 | `/help` | Show built-in commands (`/clear`, `/reset`, `/events`, `/workflows`, etc.) |
